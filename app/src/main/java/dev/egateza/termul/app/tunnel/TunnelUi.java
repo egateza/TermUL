@@ -138,11 +138,12 @@ final class TunnelUi {
             this.on = on;
             setOpaque(false);
             setFocusable(true);
-            setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-            setPreferredSize(new Dimension(160, 28));
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+            setBorder(SnippetUi.navItemBorder(0));
+            int h = SnippetUi.navItemHeight();
+            setPreferredSize(new Dimension(160, h));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
             setAlignmentX(Component.LEFT_ALIGNMENT);
-            add(SnippetUi.label(text, SnippetUi.font(0, Font.PLAIN), on ? SnippetUi.onSelection() : SnippetUi.fg()),
+            add(SnippetUi.label(text, SnippetUi.font(0, Font.PLAIN), SnippetUi.navForeground(on, false)),
                     BorderLayout.CENTER);
             add(SnippetUi.label(String.valueOf(count), SnippetUi.font(-1, Font.PLAIN), SnippetUi.muted()),
                     BorderLayout.EAST);
@@ -170,18 +171,7 @@ final class TunnelUi {
 
         @Override
         protected void paintComponent(Graphics g) {
-            if (on || hover || isFocusOwner()) {
-                var g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(on ? SnippetUi.selection() : SnippetUi.hover());
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-                if (isFocusOwner()) {
-                    g2.setColor(SnippetUi.accent());
-                    g2.setStroke(new BasicStroke(2));
-                    g2.drawRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 7, 7);
-                }
-                g2.dispose();
-            }
+            SnippetUi.paintNavItem(g, this, on, hover);
             super.paintComponent(g);
         }
     }

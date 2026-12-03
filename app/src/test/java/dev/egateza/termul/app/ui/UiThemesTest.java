@@ -26,7 +26,8 @@ class UiThemesTest {
     @Test
     void allListsBuiltinFirstThenCustom() {
         assertThat(UiThemes.all(custom)).extracting(UiTheme::id)
-                .containsExactly("default", "flat-illustration", "neo-brutalism", "neo-brutalism-retro", "laut", "pagi");
+                .containsExactly("default", "flat-illustration", "neo-brutalism", "neo-brutalism-retro", "ibm-carbon", "laut",
+                        "pagi");
     }
 
     @Test
@@ -102,6 +103,22 @@ class UiThemesTest {
         // tidak ditautkan dan memilih "Bawaan": palet standar sesuai mode UI, bukan palet tema UI custom
         var unlinked = AppConfig.defaults().withTheme("pagi").withTerminalThemeLinked(false);
         assertThat(UiThemes.terminalPalette(unlinked, custom, ThemeMode.DARK))
+                .isEqualTo(ThemeTemplates.dark("x", "x").terminal());
+    }
+
+    @Test
+    void carbonPunyaPaletTerminalSendiriPerModeKalauDitautkan() {
+        var carbon = AppConfig.defaults().withTheme("ibm-carbon");
+
+        var dark = UiThemes.terminalPalette(carbon, custom, ThemeMode.DARK);
+        var light = UiThemes.terminalPalette(carbon, custom, ThemeMode.LIGHT);
+        assertThat(dark.background()).isEqualToIgnoringCase("#0B0D10");
+        assertThat(dark.foreground()).isEqualToIgnoringCase("#ECEEF0");
+        assertThat(light.background()).isEqualToIgnoringCase("#FFFFFF");
+        assertThat(light.selection()).isEqualToIgnoringCase("#D0E2FF");
+
+        // terminal tidak ditautkan ke tema UI: palet standar sesuai mode
+        assertThat(UiThemes.terminalPalette(carbon.withTerminalThemeLinked(false), custom, ThemeMode.DARK))
                 .isEqualTo(ThemeTemplates.dark("x", "x").terminal());
     }
 }

@@ -353,7 +353,7 @@ public final class SnippetManagerDialog extends JDialog {
     private JComponent navPane() {
         nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
         nav.setBackground(SnippetUi.bar());
-        nav.setBorder(BorderFactory.createEmptyBorder(10, 8, 10, 8));
+        nav.setBorder(SnippetUi.navPaneBorder(10, 10));
         nav.getAccessibleContext().setAccessibleName(I18n.t("snippet.manager.categories"));
         var scroll = new JScrollPane(nav);
         scroll.setBorder(BorderFactory.createEmptyBorder());
@@ -366,7 +366,8 @@ public final class SnippetManagerDialog extends JDialog {
         manage.setToolTipText(I18n.t("snippet.nav.manageCategories.tip"));
         var bottom = new JPanel(new BorderLayout());
         bottom.setBackground(SnippetUi.bar());
-        bottom.setBorder(BorderFactory.createEmptyBorder(4, 8, 10, 8));
+        bottom.setBorder(SnippetUi.carbon() ? BorderFactory.createEmptyBorder(0, 0, 8, 0)
+                : BorderFactory.createEmptyBorder(4, 8, 10, 8));
         bottom.add(manage);
 
         var pane = new JPanel(new BorderLayout());
@@ -385,7 +386,7 @@ public final class SnippetManagerDialog extends JDialog {
         addNav(new Nav(Nav.Kind.FAVORITES, "", I18n.t("snippet.nav.favorites"),
                 (int) all.stream().filter(Snippet::favorite).count()), SnippetUi.star(true, 14));
         var section = SnippetUi.section(I18n.t("snippet.nav.categories"));
-        section.setBorder(BorderFactory.createEmptyBorder(14, 10, 6, 10));
+        section.setBorder(SnippetUi.navSectionBorder(14, 6));
         section.setAlignmentX(Component.LEFT_ALIGNMENT);
         nav.add(section);
         for (var c : store.categories()) {
@@ -413,7 +414,7 @@ public final class SnippetManagerDialog extends JDialog {
         });
         item.setAlignmentX(Component.LEFT_ALIGNMENT);
         nav.add(item);
-        nav.add(Box.createVerticalStrut(2));
+        nav.add(Box.createVerticalStrut(SnippetUi.navGap()));
     }
 
     /** Item navigasi 28 px, sudut 4 px, latar seleksi / hover (prototipe {@code .nav-item}). */
@@ -427,12 +428,12 @@ public final class SnippetManagerDialog extends JDialog {
             this.on = on;
             setOpaque(false);
             setFocusable(true);
-            setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-            setPreferredSize(new Dimension(180, 28));
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+            setBorder(SnippetUi.navItemBorder(0));
+            int h = SnippetUi.navItemHeight();
+            setPreferredSize(new Dimension(SnippetUi.carbon() ? 196 : 180, h));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
             boolean action = n.count() < 0;
-            var label = SnippetUi.label(n.label(), SnippetUi.font(0, Font.PLAIN), on ? SnippetUi.onSelection()
-                    : action ? SnippetUi.muted() : SnippetUi.fg());
+            var label = SnippetUi.label(n.label(), SnippetUi.font(0, Font.PLAIN), SnippetUi.navForeground(on, action));
             label.setIcon(icon);
             label.setIconTextGap(8);
             add(label, BorderLayout.CENTER);
@@ -466,18 +467,7 @@ public final class SnippetManagerDialog extends JDialog {
 
         @Override
         protected void paintComponent(Graphics g) {
-            if (on || hover || isFocusOwner()) {
-                var g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(on ? SnippetUi.selection() : SnippetUi.hover());
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-                if (isFocusOwner()) {
-                    g2.setColor(SnippetUi.accent());
-                    g2.setStroke(new java.awt.BasicStroke(2));
-                    g2.drawRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 7, 7);
-                }
-                g2.dispose();
-            }
+            SnippetUi.paintNavItem(g, this, on, hover);
             super.paintComponent(g);
         }
     }

@@ -247,7 +247,7 @@ public final class TunnelManagerDialog extends JDialog {
     private JComponent navPane() {
         nav.setLayout(new BoxLayout(nav, BoxLayout.Y_AXIS));
         nav.setBackground(SnippetUi.bar());
-        nav.setBorder(BorderFactory.createEmptyBorder(10, 8, 10, 8));
+        nav.setBorder(SnippetUi.navPaneBorder(10, 10));
         nav.getAccessibleContext().setAccessibleName(I18n.t("tunnel.nav.name"));
         var scroll = new JScrollPane(nav);
         scroll.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, SnippetUi.border()));
@@ -273,9 +273,11 @@ public final class TunnelManagerDialog extends JDialog {
     }
 
     private void addSection(String text) {
-        nav.add(Box.createVerticalStrut(12));
+        if (!SnippetUi.carbon()) {
+            nav.add(Box.createVerticalStrut(12));
+        }
         var l = SnippetUi.label(text.toUpperCase(Locale.ROOT), SnippetUi.font(-1, Font.BOLD), SnippetUi.muted());
-        l.setBorder(BorderFactory.createEmptyBorder(2, 10, 4, 10));
+        l.setBorder(SnippetUi.navSectionBorder(2, 4));
         l.setAlignmentX(Component.LEFT_ALIGNMENT);
         nav.add(l);
     }
@@ -286,7 +288,7 @@ public final class TunnelManagerDialog extends JDialog {
             filter = f;
             reload();
         }));
-        nav.add(Box.createVerticalStrut(2));
+        nav.add(Box.createVerticalStrut(SnippetUi.navGap()));
     }
 
     // --- daftar ---

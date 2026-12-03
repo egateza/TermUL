@@ -58,9 +58,9 @@ public final class SnippetUi {
         return (0.299 * p.getRed() + 0.587 * p.getGreen() + 0.114 * p.getBlue()) < 128;
     }
 
-    /** Header, footer, dan navigasi kiri (prototipe {@code --bar}). */
+    /** Header, footer, dan navigasi kiri (prototipe {@code --bar}); tema bisa memberi warna sendiri. */
     public static Color bar() {
-        return mix(panel(), Color.BLACK, dark() ? 0.25f : 0.04f);
+        return ui("TermUL.modal.bar", mix(panel(), Color.BLACK, dark() ? 0.25f : 0.04f));
     }
 
     /** Latar input dan kotak kode (prototipe {@code --bg}). */
@@ -74,7 +74,7 @@ public final class SnippetUi {
     }
 
     public static Color hover() {
-        return mix(panel(), fg(), dark() ? 0.05f : 0.06f);
+        return ui("TermUL.modal.hover", mix(panel(), fg(), dark() ? 0.05f : 0.06f));
     }
 
     public static Color border() {
@@ -87,7 +87,7 @@ public final class SnippetUi {
     }
 
     public static Color selection() {
-        return mix(panel(), accent(), dark() ? 0.2f : 0.16f);
+        return ui("TermUL.modal.selection", mix(panel(), accent(), dark() ? 0.2f : 0.16f));
     }
 
     public static Color fg() {
@@ -157,6 +157,86 @@ public final class SnippetUi {
 
     public static String hex(Color c) {
         return String.format("#%02x%02x%02x", c.getRed(), c.getGreen(), c.getBlue());
+    }
+
+    // --- navigasi kiri modal (Profile / Snippet / Tunnel manager) ---
+
+    /**
+     * Tema bergaya Carbon ({@code TermUL.carbon} di properties tema): item navigasi kotak setinggi 32 px, rata tepi
+     * panel dengan padding 16 px, item aktif bergaris aksen 3 px di kiri, fokus 2 px di dalam (prototipe
+     * {@code theme-carbon.css}, {@code .pm-nav-item}).
+     */
+    public static boolean carbon() {
+        return UIManager.getBoolean("TermUL.carbon");
+    }
+
+    public static int navItemHeight() {
+        return carbon() ? 32 : 28;
+    }
+
+    /** Padding kiri/kanan isi item navigasi; {@code indent} = tambahan untuk subfolder. */
+    public static javax.swing.border.Border navItemBorder(int indent) {
+        int side = carbon() ? 16 : 10;
+        return BorderFactory.createEmptyBorder(0, side + indent, 0, side);
+    }
+
+    /** Padding panel navigasi: Carbon rata tepi (item selebar panel). */
+    public static javax.swing.border.Border navPaneBorder(int top, int bottom) {
+        return carbon() ? BorderFactory.createEmptyBorder(8, 0, 8, 0) : BorderFactory.createEmptyBorder(top, 8, bottom, 8);
+    }
+
+    /** Padding judul bagian (mis. FOLDERS) di navigasi. */
+    public static javax.swing.border.Border navSectionBorder(int top, int bottom) {
+        return carbon() ? BorderFactory.createEmptyBorder(16, 16, 8, 16) : BorderFactory.createEmptyBorder(top, 10, bottom, 10);
+    }
+
+    /** Warna teks item navigasi: aktif terang, aksi redup; Carbon memakai text-secondary untuk item biasa. */
+    public static Color navForeground(boolean on, boolean action) {
+        if (on) {
+            return onSelection();
+        }
+        return action ? muted() : ui("TermUL.modal.navForeground", fg());
+    }
+
+    /** Jarak antaritem navigasi (Carbon: rapat). */
+    public static int navGap() {
+        return carbon() ? 0 : 2;
+    }
+
+    /** Latar item navigasi: terpilih / hover / fokus. Dipanggil dari {@code paintComponent} item. */
+    public static void paintNavItem(Graphics g, JComponent c, boolean on, boolean hover) {
+        boolean focus = c.isFocusOwner();
+        if (!on && !hover && !focus) {
+            return;
+        }
+        var g2 = (Graphics2D) g.create();
+        try {
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = c.getWidth();
+            int h = c.getHeight();
+            g2.setColor(on ? selection() : hover());
+            if (carbon()) {
+                g2.fillRect(0, 0, w, h);
+                if (on) {
+                    g2.setColor(accent());
+                    g2.fillRect(0, 0, 3, h);
+                }
+                if (focus) {
+                    g2.setColor(ui("Component.focusColor", accent()));
+                    g2.setStroke(new BasicStroke(2));
+                    g2.drawRect(1, 1, w - 2, h - 2);
+                }
+            } else {
+                g2.fillRoundRect(0, 0, w, h, 8, 8);
+                if (focus) {
+                    g2.setColor(accent());
+                    g2.setStroke(new BasicStroke(2));
+                    g2.drawRoundRect(1, 1, w - 2, h - 2, 7, 7);
+                }
+            }
+        } finally {
+            g2.dispose();
+        }
     }
 
     // --- font ---
@@ -539,10 +619,15 @@ public final class SnippetUi {
 
     public enum Variant { DEFAULT, PRIMARY, DANGER, DANGER_FILL, CHIP, ICON }
 
-    /** Tombol bergaya prototipe ({@code .btn}, {@code .btn.primary}, {@code .btn.danger}, {@code .icon-btn}). */
+    /**
+     * Tombol bergaya prototipe ({@code .btn}, {@code .btn.primary}, {@code .btn.danger}, {@code .icon-btn}). Di tema
+     * Carbon ({@link #carbon()}) mengikuti {@code theme-carbon.css}: kotak tanpa border, tinggi 40 px, padding 16 px,
+     * sekunder abu gelap / utama biru dengan teks putih, ikon transparan, chip berbentuk pil, fokus 2 px di dalam.
+     */
     public static final class Button extends JButton {
         private final Variant variant;
         private int height = 30;
+        private boolean explicitHeight; // height(..) dipanggil: ukuran khusus, tidak diganti gaya Carbon
 
         public Button(String text, Icon icon, Variant variant) {
             super(text, icon);
@@ -554,7 +639,7 @@ public final class SnippetUi {
             setOpaque(false);
             setIconTextGap(6);
             setFont(font(0, Font.PLAIN));
-            int side = variant == Variant.ICON ? 0 : 14;
+            int side = variant == Variant.ICON ? 0 : carbon() ? 16 : 14;
             setBorder(BorderFactory.createEmptyBorder(0, side, 0, side));
             if (variant == Variant.ICON) {
                 height = 28;
@@ -563,13 +648,29 @@ public final class SnippetUi {
 
         Button height(int h) {
             height = h;
+            explicitHeight = true;
             return this;
+        }
+
+        /** Tinggi tombol: Carbon 40 px (ikon 32 px, chip 24 px) kecuali ukurannya ditentukan pemanggil. */
+        int buttonHeight() {
+            if (explicitHeight || !carbon()) {
+                return height;
+            }
+            return switch (variant) {
+                case ICON -> 32;
+                case CHIP -> 24;
+                default -> 40;
+            };
         }
 
         @Override
         public Color getForeground() {
             if (variant == null) {
                 return super.getForeground();
+            }
+            if (carbon()) {
+                return carbonForeground();
             }
             return switch (variant) {
                 case PRIMARY -> onAccent(accent());
@@ -580,10 +681,24 @@ public final class SnippetUi {
             };
         }
 
+        private Color carbonForeground() {
+            boolean hover = getModel().isRollover() && isEnabled();
+            return switch (variant) {
+                case PRIMARY -> ui("TermUL.button.primaryForeground", Color.WHITE);
+                case DANGER_FILL -> ui("TermUL.button.dangerForeground", Color.WHITE);
+                // Carbon danger tertiary: teks merah, saat hover terisi merah dengan teks putih
+                case DANGER -> hover ? ui("TermUL.button.dangerForeground", Color.WHITE) : carbonDangerText();
+                case ICON -> hover ? fg() : ui("TermUL.modal.navForeground", muted());
+                case CHIP -> fg();
+                default -> ui("TermUL.button.secondaryForeground", Color.WHITE);
+            };
+        }
+
         @Override
         public Dimension getPreferredSize() {
             var d = super.getPreferredSize();
-            return variant == Variant.ICON ? new Dimension(height, height) : new Dimension(d.width, height);
+            int h = buttonHeight();
+            return variant == Variant.ICON ? new Dimension(h, h) : new Dimension(d.width, h);
         }
 
         @Override
@@ -593,6 +708,10 @@ public final class SnippetUi {
 
         @Override
         protected void paintComponent(Graphics g) {
+            if (carbon()) {
+                paintCarbon(g);
+                return;
+            }
             var g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             boolean hover = getModel().isRollover() && isEnabled();
@@ -630,6 +749,92 @@ public final class SnippetUi {
             g2.dispose();
         }
 
+        /** Gaya Carbon: sudut 0 (chip berbentuk pil), tanpa garis tepi kecuali danger, fokus 2 px di dalam. */
+        private void paintCarbon(Graphics g) {
+            var g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            boolean hover = getModel().isRollover() && isEnabled();
+            boolean pressed = getModel().isPressed() && isEnabled();
+            int w = getWidth();
+            int h = getHeight();
+            Color fill = switch (variant) {
+                case PRIMARY -> hover || pressed ? ui("TermUL.button.primaryHoverBackground", accent()) : accent();
+                case DANGER_FILL -> hover || pressed ? ui("TermUL.button.dangerHoverBackground", carbonDanger())
+                        : carbonDanger();
+                case DANGER -> hover || pressed ? carbonDanger() : null;
+                case ICON -> hover || pressed ? hover() : null;
+                case CHIP -> hover || pressed ? ui("TermUL.chip.hoverBackground", hover()) : selection();
+                default -> hover || pressed ? ui("TermUL.button.secondaryHoverBackground", chip())
+                        : ui("TermUL.button.secondaryBackground", chip());
+            };
+            if (!isEnabled()) {
+                g2.setComposite(java.awt.AlphaComposite.SrcOver.derive(0.45f));
+            }
+            if (fill != null) {
+                g2.setColor(fill);
+                if (variant == Variant.CHIP) {
+                    g2.fill(new RoundRectangle2D.Float(0, 0, w, h, h, h));
+                } else {
+                    g2.fillRect(0, 0, w, h);
+                }
+            }
+            if (variant == Variant.DANGER && fill == null) {
+                g2.setColor(carbonDangerText());
+                g2.drawRect(0, 0, w - 1, h - 1);
+            }
+            if (isFocusOwner()) {
+                g2.setColor(ui("Component.focusColor", accent()));
+                g2.setStroke(new BasicStroke(2));
+                if (variant == Variant.CHIP) {
+                    g2.draw(new RoundRectangle2D.Float(1, 1, w - 2f, h - 2f, h - 2f, h - 2f));
+                } else {
+                    g2.drawRect(1, 1, w - 2, h - 2);
+                }
+            }
+            paintLabel(g2);
+            g2.dispose();
+        }
+
+        /**
+         * Carbon: ikon di tombol berisi (sekunder, utama, danger) memakai warna teks tombol, supaya ikon gelap tidak
+         * hilang di latar {@code #393939} tema terang. Tombol ikon transparan dan chip tetap berwarna asli.
+         */
+        boolean tintsIcon() {
+            if (!carbon()) {
+                return false;
+            }
+            return switch (variant) {
+                case ICON, CHIP -> false;
+                default -> true;
+            };
+        }
+
+        /** Gambar {@code icon} dengan satu warna, tajam di layar HiDPI (digambar pada skala grafis saat ini). */
+        static void paintTinted(Graphics2D g2, Icon icon, int x, int y, Color color) {
+            int w = icon.getIconWidth();
+            int h = icon.getIconHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            double scale = Math.max(1, g2.getTransform().getScaleX());
+            int sw = (int) Math.ceil(w * scale);
+            int sh = (int) Math.ceil(h * scale);
+            var img = new java.awt.image.BufferedImage(sw, sh, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            var ig = img.createGraphics();
+            try {
+                ig.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                ig.scale(scale, scale);
+                icon.paintIcon(null, ig, 0, 0);
+                ig.setTransform(new java.awt.geom.AffineTransform());
+                ig.setComposite(java.awt.AlphaComposite.SrcIn);
+                ig.setColor(color);
+                ig.fillRect(0, 0, sw, sh);
+            } finally {
+                ig.dispose();
+            }
+            g2.drawImage(img, x, y, w, h, null);
+        }
+
         /** Ikon + teks di tengah; tombol nonaktif tetap berwarna aktif tapi dipudarkan (seperti prototipe). */
         private void paintLabel(Graphics2D g2) {
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -648,7 +853,12 @@ public final class SnippetUi {
                 text = elide(text, fm, Math.max(0, room - iw - gap));
             }
             if (icon != null) {
-                icon.paintIcon(null, g2, x, (getHeight() - icon.getIconHeight()) / 2);
+                int iy = (getHeight() - icon.getIconHeight()) / 2;
+                if (tintsIcon()) {
+                    paintTinted(g2, icon, x, iy, getForeground());
+                } else {
+                    icon.paintIcon(null, g2, x, iy);
+                }
             }
             if (!text.isEmpty()) {
                 g2.setFont(getFont());
@@ -656,6 +866,16 @@ public final class SnippetUi {
                 g2.drawString(text, x + iw + gap, (getHeight() - fm.getHeight()) / 2 + fm.getAscent());
             }
         }
+    }
+
+    /** Merah "error" tema Carbon ({@code --cds-error}); tema lain merah semantik biasa. */
+    static Color carbonDanger() {
+        return ui("TermUL.button.dangerBackground", danger());
+    }
+
+    /** Teks / garis tombol danger Carbon ({@code --cds-error}, lebih terang di mode gelap). */
+    static Color carbonDangerText() {
+        return ui("TermUL.button.dangerText", danger());
     }
 
     /** {@code text} yang dipotong dengan "…" supaya lebarnya paling banyak {@code width}. */

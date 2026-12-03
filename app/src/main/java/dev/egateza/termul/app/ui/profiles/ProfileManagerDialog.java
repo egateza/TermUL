@@ -373,7 +373,7 @@ public final class ProfileManagerDialog extends JDialog {
     private JComponent navPane() {
         navPanel.setLayout(new BoxLayout(navPanel, BoxLayout.Y_AXIS));
         navPanel.setBackground(SnippetUi.bar());
-        navPanel.setBorder(BorderFactory.createEmptyBorder(10, 8, 10, 8));
+        navPanel.setBorder(SnippetUi.navPaneBorder(10, 10));
         navPanel.getAccessibleContext().setAccessibleName(I18n.t("pm.nav.name"));
         var scroll = new JScrollPane(navPanel);
         scroll.setBorder(BorderFactory.createEmptyBorder());
@@ -384,7 +384,8 @@ public final class ProfileManagerDialog extends JDialog {
         manage.setToolTipText(I18n.t("pm.nav.manageFolders.tip"));
         var bottom = new JPanel(new BorderLayout());
         bottom.setBackground(SnippetUi.bar());
-        bottom.setBorder(BorderFactory.createEmptyBorder(4, 8, 10, 8));
+        bottom.setBorder(SnippetUi.carbon() ? BorderFactory.createEmptyBorder(0, 0, 8, 0)
+                : BorderFactory.createEmptyBorder(4, 8, 10, 8));
         bottom.add(manage);
         var pane = new JPanel(new BorderLayout());
         pane.setBackground(SnippetUi.bar());
@@ -405,7 +406,7 @@ public final class ProfileManagerDialog extends JDialog {
                 SnippetUi.stroke(CLOCK, 14, SnippetUi::muted, 2), snapshot.recentProfiles().size(), 0);
         var section = SnippetUi.label(I18n.t("pm.nav.folders").toUpperCase(Locale.ROOT), SnippetUi.font(-1, Font.BOLD),
                 SnippetUi.muted());
-        section.setBorder(BorderFactory.createEmptyBorder(14, 10, 6, 10));
+        section.setBorder(SnippetUi.navSectionBorder(14, 6));
         section.setAlignmentX(Component.LEFT_ALIGNMENT);
         navPanel.add(section);
         for (String g : snapshot.allGroups()) {
@@ -427,10 +428,10 @@ public final class ProfileManagerDialog extends JDialog {
             nav = n;
             reload(selected);
         }));
-        item.setBorder(BorderFactory.createEmptyBorder(0, 10 + depth * 14, 0, 10));
+        item.setBorder(SnippetUi.navItemBorder(depth * 14));
         item.setAlignmentX(Component.LEFT_ALIGNMENT);
         navPanel.add(item);
-        navPanel.add(Box.createVerticalStrut(2));
+        navPanel.add(Box.createVerticalStrut(SnippetUi.navGap()));
     }
 
     /** Folder yang sedang dibuka di navigasi ({@code ""} di luar folder). */
@@ -438,8 +439,8 @@ public final class ProfileManagerDialog extends JDialog {
         return nav.kind() == Nav.Kind.FOLDER ? nav.group() : "";
     }
 
-    /** Item navigasi 28 px, sudut 4 px (prototipe {@code .nav-item}). */
-    private static final class NavItem extends JPanel {
+    /** Item navigasi 28 px, sudut 4 px (prototipe {@code .nav-item}); tema Carbon: 32 px, kotak. */
+    static final class NavItem extends JPanel {
         private final boolean on;
         private boolean hover;
 
@@ -449,11 +450,11 @@ public final class ProfileManagerDialog extends JDialog {
             this.on = on;
             setOpaque(false);
             setFocusable(true);
-            setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-            setPreferredSize(new Dimension(NAV_W - 16, 28));
-            setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
-            var label = SnippetUi.label(text, SnippetUi.font(0, Font.PLAIN),
-                    on ? SnippetUi.onSelection() : action ? SnippetUi.muted() : SnippetUi.fg());
+            setBorder(SnippetUi.navItemBorder(0));
+            int h = SnippetUi.navItemHeight();
+            setPreferredSize(new Dimension(NAV_W - (SnippetUi.carbon() ? 0 : 16), h));
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, h));
+            var label = SnippetUi.label(text, SnippetUi.font(0, Font.PLAIN), SnippetUi.navForeground(on, action));
             label.setIcon(icon);
             label.setIconTextGap(8);
             add(label, BorderLayout.CENTER);
@@ -487,18 +488,7 @@ public final class ProfileManagerDialog extends JDialog {
 
         @Override
         protected void paintComponent(Graphics g) {
-            if (on || hover || isFocusOwner()) {
-                var g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(on ? SnippetUi.selection() : SnippetUi.hover());
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
-                if (isFocusOwner()) {
-                    g2.setColor(SnippetUi.accent());
-                    g2.setStroke(new BasicStroke(2));
-                    g2.drawRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 7, 7);
-                }
-                g2.dispose();
-            }
+            SnippetUi.paintNavItem(g, this, on, hover);
             super.paintComponent(g);
         }
     }

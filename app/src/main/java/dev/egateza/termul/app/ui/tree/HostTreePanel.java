@@ -156,6 +156,8 @@ public final class HostTreePanel extends JPanel {
         // Ctrl+klik (Cmd di Mac) / Shift+klik untuk memilih beberapa profil sekaligus
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
         tree.setCellRenderer(new Renderer());
+        // Prototipe: baris host dua baris (nama, lalu akun di bawahnya), jadi tinggi baris mengikuti renderer
+        tree.setRowHeight(0);
         tree.setToggleClickCount(0);
         tree.addTreeExpansionListener(new javax.swing.event.TreeExpansionListener() {
             @Override
@@ -702,8 +704,11 @@ public final class HostTreePanel extends JPanel {
         return ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
     }
 
-    /** Menampilkan nama host + alamat abu-abu + warna environment. */
-    private static final class Renderer extends DefaultTreeCellRenderer {
+    /**
+     * Menampilkan nama host + warna environment, dengan akun (user@alamat) di baris kedua yang lebih kecil dan redup
+     * (prototipe "TermUL Desktop"). Ikon host sejajar baris nama. Terminal lokal tetap satu baris.
+     */
+    static final class Renderer extends DefaultTreeCellRenderer {
         private static final javax.swing.Icon FOLDER = AppIcon.FOLDER.icon(AppIcon.SIZE, () -> AppIcon.FOLDER_COLOR);
         private static final javax.swing.Icon FOLDER_OPEN =
                 AppIcon.FOLDER_OPEN.icon(AppIcon.SIZE, () -> AppIcon.FOLDER_COLOR);
@@ -718,11 +723,12 @@ public final class HostTreePanel extends JPanel {
             boolean isGroup = uo instanceof GroupNode || uo instanceof BuiltinGroup
                     || uo instanceof LocalTerminalNode && ((DefaultMutableTreeNode) value).getAllowsChildren();
             super.getTreeCellRendererComponent(tree, value, sel, expanded, !isGroup, row, hasFocus);
+            // renderer dipakai ulang untuk semua node: hanya baris host yang ikonnya rata atas
+            setVerticalTextPosition(uo instanceof HostProfile ? TOP : CENTER);
             if (uo instanceof HostProfile p) {
                 var color = EnvColors.of(p.environment());
                 String dot = color == null ? "" : "<font color='#%06x'>&#9679;</font> ".formatted(color.getRGB() & 0xFFFFFF);
-                setText("<html>" + dot + escape(p.name()) + " <font color='gray'>" + escape(p.address())
-                        + "</font></html>");
+                setText(hostHtml(dot, p, tree.getFont().getSize()));
                 setIcon(OsIcons.forHost(p));
                 String os = escape(OsIcons.hostLabel(p));
                 setToolTipText(p.notes() == null ? os : "<html>" + os + "<br>" + escape(p.notes()) + "</html>");
@@ -756,6 +762,12 @@ public final class HostTreePanel extends JPanel {
                 setToolTipText(null);
             }
             return this;
+        }
+
+        /** Nama di baris pertama, akun di baris kedua dengan huruf 1pt lebih kecil dan warna redup. */
+        static String hostHtml(String dot, HostProfile p, int fontSize) {
+            return "<html>" + dot + escape(p.name()) + "<br><span style='font-size:" + Math.max(fontSize - 1, 8)
+                    + "pt'><font color='gray'>" + escape(p.address()) + "</font></span></html>";
         }
 
         private static String escape(String s) {

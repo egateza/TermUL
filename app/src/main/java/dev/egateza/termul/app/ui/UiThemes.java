@@ -62,8 +62,11 @@ public final class UiThemes {
      */
     public static CustomTheme.TerminalPalette terminalPalette(AppConfig config, List<CustomTheme> custom,
                                                               ThemeMode mode) {
-        return terminalTheme(config, custom).map(CustomTheme::terminal).orElseGet(() ->
-                (mode == ThemeMode.LIGHT ? ThemeTemplates.light("bawaan", "Bawaan")
+        return terminalTheme(config, custom).map(CustomTheme::terminal)
+                // tema bawaan yang punya palet sendiri (mis. IBM Carbon), kalau terminal mengikuti tema UI
+                .or(() -> config.terminalThemeLinked()
+                        ? AppTheme.fromId(config.theme()).terminalPalette(mode) : Optional.empty())
+                .orElseGet(() -> (mode == ThemeMode.LIGHT ? ThemeTemplates.light("bawaan", "Bawaan")
                         : ThemeTemplates.dark("bawaan", "Bawaan")).terminal());
     }
 }
