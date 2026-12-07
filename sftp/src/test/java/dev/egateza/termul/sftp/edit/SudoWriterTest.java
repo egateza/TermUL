@@ -12,7 +12,7 @@ class SudoWriterTest {
 
     @Test
     void argumenDiQuoteSehinggaPathAnehTidakBisaMenyisipkanCommand() {
-        var cmd = SudoWriter.command("/etc/app/x; rm -rf /", "/tmp/termul-ab/content", "nginx -t");
+        var cmd = SudoWriter.command("/etc/app/x; rm -rf /", "/tmp/termul-ab/content", "nginx -t", 10);
 
         assertThat(cmd.subList(0, 2)).containsExactly("sh", "-c");
         assertThat(cmd.get(3)).isEqualTo("termul");
@@ -25,7 +25,7 @@ class SudoWriterTest {
 
     @Test
     void hookKosongTetapMenjadiSatuArgumen() {
-        assertThat(SudoWriter.command("/etc/x", "/tmp/termul-ab/content", "").get(6)).isEqualTo("''");
+        assertThat(SudoWriter.command("/etc/x", "/tmp/termul-ab/content", "", 10).get(6)).isEqualTo("''");
     }
 
     @Test
@@ -88,5 +88,13 @@ class SudoWriterTest {
         byte[] line = SudoWriter.utf8Line(pw);
 
         assertThat(line).isEqualTo("päss\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void fileBesarMendapatTimeoutLebihLamaDanBackupLebihSedikit() {
+        assertThat(SudoWriter.timeout(1000)).hasSeconds(90);
+        assertThat(SudoWriter.timeout(RemoteEditSession.VERY_LARGE_SIZE)).hasSeconds(590);
+        assertThat(SudoWriter.keepBackups(1000)).isEqualTo(10);
+        assertThat(SudoWriter.keepBackups(RemoteEditSession.LARGE_SIZE)).isEqualTo(3);
     }
 }

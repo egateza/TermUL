@@ -64,6 +64,12 @@ Upload normal (user punya akses tulis):
 4. `posix-rename@openssh.com` (atomic replace). Fallback: rename biasa setelah remove.
 5. Perbarui baseline (`stat` baru).
 
+Ukuran file: tidak dibatasi. Mulai 20 MB (`RemoteEditSession.LARGE_SIZE`) user dikonfirmasi dulu dan transfer
+menampilkan progress + tombol batal (`EditProgress`). Mulai 500 MB (`VERY_LARGE_SIZE`) peringatannya lebih keras, tapi
+user tetap bisa lanjut. Peringatan juga menyebut kalau ruang disk lokal kurang. File lokal dibaca per potongan (hash, deteksi dan
+konversi line ending), tidak pernah dimuat utuh ke memori. Kalau editor menyimpan lagi di tengah upload, upload
+dihentikan sebelum rename lalu diulang dengan isi terbaru.
+
 Upload file root (`SudoWriter`):
 1. Upload ke `/tmp/termul-<rand>/content` (direktori mode 700 dibuat dulu, file 600).
 2. `ChannelExec` (`RemoteExec`): `env LC_ALL=C sudo -S -k -p '' sh -c <script> termul <target> <src> <hook> <bakdir> <keep>`. Password via stdin. Script: `readlink -f`, backup `cp -p` ke `/var/backups/termul`, `install -m/-o/-g` (mode/owner lama) ke temp di direktori target, `mv -f`.

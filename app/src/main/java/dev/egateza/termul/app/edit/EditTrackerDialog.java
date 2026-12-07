@@ -61,7 +61,7 @@ public final class EditTrackerDialog extends JDialog {
                 dev.egateza.termul.app.ui.Dialogs.error(this, I18n.t("edit.tracker.openFolderTitle"), ex.getMessage());
             }
         }));
-        buttons.add(button(I18n.t("edit.tracker.finish"), e -> manager.close(e)));
+        buttons.add(button(I18n.t("edit.tracker.finish"), manager::closeAsync));
 
         getContentPane().add(new JScrollPane(table), BorderLayout.CENTER);
         getContentPane().add(buttons, BorderLayout.SOUTH);

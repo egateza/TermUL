@@ -1,43 +1,70 @@
 package dev.egateza.termul.sftp.edit;
 
-import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /** Deteksi dan konversi line ending (file server Linux biasanya LF). */
 public final class LineEndings {
 
     public enum Style { NONE, LF, CRLF, MIXED }
 
+    static final int BUFFER = 64 * 1024;
+
     private LineEndings() {
     }
 
-    public static Style detect(byte[] data) {
-        boolean lf = false;
-        boolean crlf = false;
-        for (int i = 0; i < data.length; i++) {
-            if (data[i] == '\n') {
-                if (i > 0 && data[i - 1] == '\r') {
-                    crlf = true;
-                } else {
-                    lf = true;
+    /** Deteksi bertahap, supaya file besar tidak perlu dimuat utuh ke memori. */
+    static final class Detector {
+        private boolean lf;
+        private boolean crlf;
+        private boolean lastWasCr; // CR di akhir potongan sebelumnya
+
+        void update(byte[] buf, int length) {
+            for (int i = 0; i < length; i++) {
+                byte b = buf[i];
+                if (b == '\n') {
+                    if (lastWasCr) {
+                        crlf = true;
+                    } else {
+                        lf = true;
+                    }
                 }
+                lastWasCr = b == '\r';
             }
         }
-        if (lf && crlf) {
-            return Style.MIXED;
+
+        Style style() {
+            if (lf && crlf) {
+                return Style.MIXED;
+            }
+            return crlf ? Style.CRLF : lf ? Style.LF : Style.NONE;
         }
-        return crlf ? Style.CRLF : lf ? Style.LF : Style.NONE;
     }
 
-    /** Mengganti setiap CRLF menjadi LF (CR tunggal dibiarkan). */
-    public static byte[] toLf(byte[] data) {
-        var out = new ByteArrayOutputStream(data.length);
-        for (int i = 0; i < data.length; i++) {
-            if (data[i] == '\r' && i + 1 < data.length && data[i + 1] == '\n') {
-                continue;
+    /** Menyalin {@code in} ke {@code out} dengan setiap CRLF diganti LF (CR tunggal dibiarkan). */
+    static void toLf(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[BUFFER];
+        byte[] converted = new byte[BUFFER + 1]; // +1: CR yang tertahan dari potongan sebelumnya
+        boolean pendingCr = false;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            int length = 0;
+            for (int i = 0; i < n; i++) {
+                byte b = buf[i];
+                if (pendingCr && b != '\n') {
+                    converted[length++] = '\r';
+                }
+                pendingCr = b == '\r';
+                if (!pendingCr) {
+                    converted[length++] = b;
+                }
             }
-            out.write(data[i]);
+            out.write(converted, 0, length);
         }
-        return out.toByteArray();
+        if (pendingCr) {
+            out.write('\r');
+        }
     }
 
     /** true kalau file asli LF/tanpa newline tapi sekarang mengandung CRLF (editor Windows mengubahnya). */

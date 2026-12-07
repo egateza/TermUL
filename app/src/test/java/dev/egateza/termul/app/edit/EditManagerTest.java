@@ -154,33 +154,144 @@ class EditManagerTest {
     }
 
     @Test
-    void fileYangDibukaLihatSajaDitanyaLagiSaatDibukaUlang() throws Exception {
+    void fileRootDitanyaSetiapDibukaDanLihatSajaTidakMembuatSesi() throws Exception {
         fx.server.server().setCommandFactory((channel, command) -> new ExitWith(1)); // test -w/-O: tidak bisa ditulis
-        Files.writeString(fx.remoteRoot.resolve("root.conf"), "a=1\n");
+        // tanpa ekstensi: "lihat saja" memakai editor palsu, bukan aplikasi default Windows di mesin yang menjalankan test
+        Files.writeString(fx.remoteRoot.resolve("rootfile"), "a=1\n");
         var answers = new java.util.concurrent.LinkedBlockingQueue<>(java.util.List.of(1, 0, 1, 0)); // 1 = lihat saja, 0 = sudo
         var asked = new java.util.concurrent.atomic.AtomicInteger();
         edits.setAsker((title, message, choices) -> {
             asked.incrementAndGet();
             return answers.remove();
         });
+        var messages = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        edits.addActivityListener(fx.profile.id(), (level, text) -> messages.add(text));
+        java.util.function.LongSupplier views =
+                () -> messages.stream().filter(m -> m.startsWith("Salinan /rootfile dibuka")).count();
 
-        edits.open(fx.profile, "/root.conf");
+        edits.open(fx.profile, "/rootfile"); // lihat saja: salinan sementara, tanpa sesi edit
+        await().atMost(Duration.ofSeconds(10)).until(() -> views.getAsLong() == 1);
+        assertThat(edits.entries()).isEmpty();
+
+        edits.open(fx.profile, "/rootfile"); // ditanya lagi; pilih sudo
         await().atMost(Duration.ofSeconds(10)).until(() -> edits.entries().size() == 1);
         var entry = edits.entries().getFirst();
-        assertThat(entry.isSudo()).isFalse();
-
-        edits.open(fx.profile, "/root.conf"); // "Edit" biasa lagi: pilihan muncul lagi
-        await().atMost(Duration.ofSeconds(10)).until(entry::isSudo);
+        assertThat(entry.isSudo()).isTrue();
         assertThat(asked).hasValue(2);
 
-        edits.open(fx.profile, "/root.conf"); // ketiga: tetap ditanya; pilih lihat saja -> sudo dilepas
-        await().atMost(Duration.ofSeconds(10)).until(() -> !entry.isSudo());
-        assertThat(asked).hasValue(3);
+        edits.open(fx.profile, "/rootfile"); // ketiga: tetap ditanya; lihat saja tidak mengubah sesi sudo yang ada
+        await().atMost(Duration.ofSeconds(10)).until(() -> views.getAsLong() == 2);
+        assertThat(edits.entries()).containsExactly(entry);
+        assertThat(entry.isSudo()).isTrue();
 
-        edits.open(fx.profile, "/root.conf"); // keempat: ditanya lagi; pilih sudo
-        await().atMost(Duration.ofSeconds(10)).until(entry::isSudo);
+        edits.open(fx.profile, "/rootfile"); // keempat: ditanya lagi; sudo memakai sesi yang sama
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> messages.stream().anyMatch(m -> m.startsWith("/rootfile dimuat ulang")));
         assertThat(asked).hasValue(4);
         assertThat(edits.entries()).containsExactly(entry);
+    }
+
+    @Test
+    void fileBesarDikonfirmasiDuluDanBisaDibatalkan() throws Exception {
+        batalkanKonfirmasi(dev.egateza.termul.sftp.edit.RemoteEditSession.LARGE_SIZE, "File besar: /besar.sql");
+    }
+
+    @Test
+    void fileSangatBesarDiberiPeringatanLebihKerasTapiTidakDitolak() throws Exception {
+        batalkanKonfirmasi(dev.egateza.termul.sftp.edit.RemoteEditSession.VERY_LARGE_SIZE,
+                "File sangat besar: /besar.sql");
+    }
+
+    @Test
+    void fileBesarYangSesinyaMasihAdaTetapDikonfirmasiSaatDibukaLagi() throws Exception {
+        try (var f = new java.io.RandomAccessFile(fx.remoteRoot.resolve("besar").toFile(), "rw")) {
+            f.setLength(dev.egateza.termul.sftp.edit.RemoteEditSession.LARGE_SIZE);
+        }
+        var answers = new java.util.concurrent.LinkedBlockingQueue<>(java.util.List.of(0, 1, 1)); // lanjut, batal, batal
+        var messages = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        edits.addActivityListener(fx.profile.id(), (level, text) -> messages.add(text));
+        edits.setAsker((title, message, choices) -> {
+            assertThat(title).isEqualTo("File besar: /besar");
+            return answers.remove();
+        });
+        java.util.function.LongSupplier cancelled =
+                () -> messages.stream().filter("Membuka /besar dibatalkan"::equals).count();
+
+        edits.open(fx.profile, "/besar");
+        await().atMost(Duration.ofSeconds(20)).until(() -> edits.entries().size() == 1);
+        var entry = edits.entries().getFirst();
+
+        edits.open(fx.profile, "/besar"); // klik dua kali lagi
+        await().atMost(Duration.ofSeconds(10)).until(() -> cancelled.getAsLong() == 1);
+        edits.reopenEditor(entry);        // "Buka lagi" di daftar edit
+        await().atMost(Duration.ofSeconds(10)).until(() -> cancelled.getAsLong() == 2);
+
+        assertThat(answers).isEmpty();
+        assertThat(edits.entries()).containsExactly(entry); // sesi tetap ada
+        assertThat(messages).noneMatch(m -> m.contains("dimuat ulang"));
+    }
+
+    @Test
+    void hanyaTombolBerbahayaYangMerahDenganWarnaCarbon() throws Exception {
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            var before = javax.swing.UIManager.getLookAndFeel();
+            try {
+                for (var laf : java.util.List.of(new dev.egateza.termul.app.themes.CarbonLaf(),
+                        new dev.egateza.termul.app.themes.CarbonDarkLaf())) {
+                    javax.swing.UIManager.setLookAndFeel(laf);
+                    periksaTombolMerah();
+                }
+            } catch (javax.swing.UnsupportedLookAndFeelException e) {
+                throw new AssertionError(e);
+            } finally {
+                try {
+                    javax.swing.UIManager.setLookAndFeel(before);
+                } catch (javax.swing.UnsupportedLookAndFeelException e) {
+                    throw new AssertionError(e);
+                }
+            }
+        });
+    }
+
+    private static void periksaTombolMerah() {
+        var pane = EditManager.optionPane("pesan", new Object[] {new EditManager.DangerChoice("Tetap edit"), "Batal"});
+        var danger = button(pane, "Tetap edit");
+        assertThat(danger.getBackground().getRGB()).isEqualTo(0xFFDA1E28);
+        assertThat(danger.getForeground().getRGB()).isEqualTo(0xFFFFFFFF);
+        assertThat(button(pane, "Batal").getBackground().getRGB()).isNotEqualTo(0xFFDA1E28);
+        assertThat(pane.getInitialValue()).isEqualTo("Batal");
+    }
+
+    private static javax.swing.JButton button(java.awt.Container c, String text) {
+        for (var child : c.getComponents()) {
+            if (child instanceof javax.swing.JButton b && text.equals(b.getText())) {
+                return b;
+            }
+            if (child instanceof java.awt.Container inner && button(inner, text) instanceof javax.swing.JButton b) {
+                return b;
+            }
+        }
+        return null;
+    }
+
+    private void batalkanKonfirmasi(long size, String expectedTitle) throws Exception {
+        try (var f = new java.io.RandomAccessFile(fx.remoteRoot.resolve("besar.sql").toFile(), "rw")) {
+            f.setLength(size);
+        }
+        var titles = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var messages = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        edits.addActivityListener(fx.profile.id(), (level, text) -> messages.add(text));
+        edits.setAsker((title, message, choices) -> {
+            titles.add(title);
+            assertThat(choices).containsExactly(new EditManager.DangerChoice("Tetap edit"), "Batal");
+            return 1; // batal
+        });
+
+        edits.open(fx.profile, "/besar.sql");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> messages.contains("Membuka /besar.sql dibatalkan"));
+        assertThat(titles).containsExactly(expectedTitle);
+        assertThat(edits.entries()).isEmpty();
     }
 
     /** Command exec yang langsung selesai dengan exit status tertentu. */

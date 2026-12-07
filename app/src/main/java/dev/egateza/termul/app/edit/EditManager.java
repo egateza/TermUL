@@ -1,9 +1,11 @@
 package dev.egateza.termul.app.edit;
 
 import dev.egateza.termul.app.i18n.I18n;
+import dev.egateza.termul.app.snippet.SnippetUi;
 import dev.egateza.termul.app.ui.Dialogs;
 import dev.egateza.termul.app.ui.Edt;
 import dev.egateza.termul.app.sftp.ActivityBar.Level;
+import dev.egateza.termul.app.sftp.Formats;
 import dev.egateza.termul.core.config.EditorConfig;
 import dev.egateza.termul.core.config.ValidationHooks;
 import dev.egateza.termul.core.profile.HostProfile;
@@ -20,6 +22,7 @@ import dev.egateza.termul.sftp.edit.RemoteValidationException;
 import dev.egateza.termul.sftp.edit.SudoAuthException;
 import dev.egateza.termul.sftp.edit.SudoWriter;
 import java.awt.Component;
+import java.awt.Container;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -34,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import javax.swing.JButton;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import org.slf4j.Logger;
@@ -99,6 +103,8 @@ public final class EditManager implements AutoCloseable {
     private final Supplier<ValidationHooks> validationHooks;
     /** Folder salinan "lihat saja" yang masih ada → profil pemiliknya; dihapus di {@link #closeProfile} / {@link #close()}. */
     private static final Map<Path, java.util.UUID> viewDirs = new ConcurrentHashMap<>();
+    /** Transfer edit yang sedang berjalan. */
+    private final java.util.Set<EditProgress> transfers = ConcurrentHashMap.newKeySet();
     private final Map<Key, Entry> entries = new ConcurrentHashMap<>();
     private final Map<Path, Entry> byLocal = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -148,6 +154,45 @@ public final class EditManager implements AutoCloseable {
         }
     }
 
+    /** Progress + batal untuk satu transfer (tampil hanya kalau filenya besar); ditutup pemanggil. */
+    private EditProgress progress(String titleKey, String remotePath) {
+        var progress = new EditProgress(parent, I18n.t(titleKey, remotePath), transfers::remove);
+        transfers.add(progress);
+        return progress;
+    }
+
+    /**
+     * File besar: pastikan user tahu setiap save meng-upload ulang seluruh file. Tidak ada batas ukuran; mulai
+     * {@link RemoteEditSession#VERY_LARGE_SIZE} peringatannya lebih keras. @return false = dibatalkan
+     */
+    private boolean confirmLarge(String remotePath, long size, boolean sudo) {
+        if (size < RemoteEditSession.LARGE_SIZE) {
+            return true;
+        }
+        boolean veryLarge = size >= RemoteEditSession.VERY_LARGE_SIZE;
+        var message = new StringBuilder(I18n.t(veryLarge ? "edit.large.veryMessage" : "edit.large.message",
+                remotePath, Formats.size(size)));
+        if (sudo) {
+            message.append('\n').append(I18n.t("edit.large.sudo"));
+        }
+        long free = usableSpace(cache.root());
+        if (free > 0 && free < size) {
+            message.append("\n\n").append(I18n.t("edit.large.noSpace", Formats.size(free)));
+        }
+        Object[] choices = {new DangerChoice(I18n.t("edit.large.open")), I18n.t("edit.common.cancel")};
+        return ask(I18n.t(veryLarge ? "edit.large.veryTitle" : "edit.large.title", remotePath), message.toString(),
+                choices) == 0;
+    }
+
+    /** Ruang kosong disk tempat {@code dir} berada (folder boleh belum ada); 0 = tidak diketahui. */
+    private static long usableSpace(Path dir) {
+        Path p = dir.toAbsolutePath();
+        while (p != null && !Files.exists(p)) {
+            p = p.getParent();
+        }
+        return p == null ? 0 : p.toFile().getUsableSpace();
+    }
+
     public List<Entry> entries() {
         return List.copyOf(entries.values());
     }
@@ -189,7 +234,9 @@ public final class EditManager implements AutoCloseable {
                     dir = Files.createTempDirectory("termul-view-");
                     viewDirs.put(dir, profile.id());
                     Path local = dir.resolve(dev.egateza.termul.sftp.RemotePaths.name(remotePath));
-                    link.ensureLive().download(remotePath, local, dev.egateza.termul.sftp.TransferListener.NONE);
+                    try (var progress = progress("edit.progress.download", remotePath)) {
+                        link.ensureLive().download(remotePath, local, progress);
+                    }
                     if (!local.toFile().setReadOnly()) {
                         log.debug("Salinan lihat-saja {} tidak bisa ditandai read-only", local);
                     }
@@ -204,6 +251,10 @@ public final class EditManager implements AutoCloseable {
                     links.release(profile);
                 }
                 deleteViewCopy(dir);
+                if (e instanceof RemoteFileException.Cancelled) {
+                    activity(profile, Level.INFO, I18n.t("edit.activity.openCancelled", remotePath));
+                    return;
+                }
                 activity(profile, Level.ERROR, I18n.t("edit.activity.openFailed", remotePath, e.getMessage()));
                 showError(I18n.t("edit.error.openFailed", remotePath), e);
             }
@@ -256,11 +307,16 @@ public final class EditManager implements AutoCloseable {
                             view(profile, remotePath); // tanpa sudo = salinan lihat-saja, bukan sesi yang menolak setiap save
                             return;
                         }
+                        if (!confirmLarge(remotePath, files.stat(remotePath).size(), useSudo)) {
+                            throw new RemoteFileException.Cancelled();
+                        }
                         if (useSudo) {
                             sudo = new SudoWriter(sudoPasswords.apply(profile), validationHooks);
                         }
-                        session = RemoteEditSession.open(files, cache, profile.id(), remotePath,
-                                sudo != null ? sudo : RemoteEditSession.SFTP_UPLOADER);
+                        try (var progress = progress("edit.progress.download", remotePath)) {
+                            session = RemoteEditSession.open(files, cache, profile.id(), remotePath,
+                                    sudo != null ? sudo : RemoteEditSession.SFTP_UPLOADER, progress);
+                        }
                     } catch (Exception e) {
                         links.release(profile);
                         throw e;
@@ -298,6 +354,8 @@ public final class EditManager implements AutoCloseable {
                 }
                 entry.template = template;
                 launchEditor(entry);
+            } catch (RemoteFileException.Cancelled e) {
+                activity(profile, Level.INFO, I18n.t("edit.activity.openCancelled", remotePath));
             } catch (Exception e) {
                 activity(profile, Level.ERROR, I18n.t("edit.activity.openFailed", remotePath, e.getMessage()));
                 showError(I18n.t("edit.error.openFailed", remotePath), e);
@@ -347,7 +405,7 @@ public final class EditManager implements AutoCloseable {
      * Sesi edit yang masih terbuka dibuka lagi: file lokal disamakan dulu dengan server, supaya isi yang ditimpa
      * dari luar (upload panel SFTP, sesi lain, orang lain) tidak tertutup cache lama. Tanpa perubahan lokal yang
      * tertunda, file selalu diunduh ulang (sama seperti membuka dari awal). Kalau ada perubahan tertunda dan file
-     * server juga berubah, user memilih versi mana yang dipakai. Tidak tersambung = pakai salinan lokal apa adanya.
+     * server juga berubah, user memilih versi mana yang dipakai. File besar dikonfirmasi lagi. Tidak tersambung = pakai salinan lokal apa adanya.
      *
      * @return false kalau dibatalkan user (editor tidak dibuka)
      */
@@ -358,8 +416,12 @@ public final class EditManager implements AutoCloseable {
             if (session.files() != live) {
                 session.rebind(live);
             }
+            // ditanya setiap kali dibuka, bukan hanya saat sesi dibuat: file diunduh ulang dan editor memuatnya lagi
+            if (!confirmLarge(session.remotePath(), live.stat(session.remotePath()).size(), entry.sudo != null)) {
+                throw new RemoteFileException.Cancelled();
+            }
             if (!session.hasPendingChanges()) {
-                session.reload();
+                reload(session);
                 return true;
             }
             if (!session.remoteChanged()) {
@@ -368,18 +430,27 @@ public final class EditManager implements AutoCloseable {
             Object[] choices = {I18n.t("edit.reload.server"), I18n.t("edit.reload.local"), I18n.t("edit.common.cancel")};
             int choice = ask(I18n.t("edit.reload.title", session.remotePath()), I18n.t("edit.reload.message"), choices);
             switch (choice) {
-                case 0 -> session.reload();
+                case 0 -> reload(session);
                 case 1 -> { } // save berikutnya memunculkan dialog konflik
                 default -> {
                     return false;
                 }
             }
             return true;
+        } catch (RemoteFileException.Cancelled e) {
+            activity(entry.profile, Level.INFO, I18n.t("edit.activity.openCancelled", session.remotePath()));
+            return false;
         } catch (RemoteFileException e) {
             log.warn("Edit {} tidak bisa disamakan dengan server, memakai salinan lokal: {}",
                     session.remotePath(), e.getMessage());
             activity(entry.profile, Level.WARN, I18n.t("edit.activity.reloadFailed", session.remotePath(), e.getMessage()));
             return true;
+        }
+    }
+
+    private void reload(RemoteEditSession session) throws RemoteFileException {
+        try (var progress = progress("edit.progress.download", session.remotePath())) {
+            session.reload(progress);
         }
     }
 
@@ -478,15 +549,20 @@ public final class EditManager implements AutoCloseable {
         }
         var session = entry.session;
         try {
-            SyncResult result = session.sync(options);
+            SyncResult result;
+            try (var progress = progress("edit.progress.upload", session.remotePath())) {
+                result = session.sync(options, progress);
+            }
             switch (result) {
                 case SyncResult.Conflict _ -> handleConflict(entry, options);
                 case SyncResult.LineEndingChanged _ -> handleLineEnding(entry, options);
                 case SyncResult.Uploaded _ -> { }
                 case SyncResult.Unchanged _ -> { }
             }
+        } catch (RemoteFileException.Cancelled e) { // status "perlu perhatian" sudah tampil; perubahan tetap lokal
+            log.info("Upload {} dibatalkan", session.remotePath());
         } catch (RemoteFileException e) {
-            if (retryOnDisconnect && !(e instanceof RemoteFileException.Cancelled) && !session.files().isOpen()) {
+            if (retryOnDisconnect && !session.files().isOpen()) {
                 syncInteractive(entry, options, false);
                 return;
             }
@@ -540,7 +616,9 @@ public final class EditManager implements AutoCloseable {
         try {
             Path local = entry.session.localFile();
             Path remoteCopy = local.resolveSibling(local.getFileName() + ".server");
-            entry.session.downloadRemoteCopy(remoteCopy);
+            try (var progress = progress("edit.progress.download", entry.session.remotePath())) {
+                entry.session.downloadRemoteCopy(remoteCopy, progress);
+            }
             List<String> command = editorConfig.get().commandFor(local);
             if (command.getFirst().equalsIgnoreCase("code")) {
                 new ProcessBuilder(EditorLauncher.resolve(List.of("code", "--diff",
@@ -548,6 +626,8 @@ public final class EditManager implements AutoCloseable {
             } else {
                 launcher.launch(remoteCopy);
             }
+        } catch (RemoteFileException.Cancelled e) {
+            log.info("Diff {} dibatalkan", entry.session.remotePath());
         } catch (IOException e) {
             showError(I18n.t("edit.error.diffFailed"), e);
         }
@@ -575,6 +655,11 @@ public final class EditManager implements AutoCloseable {
                 }
             });
         });
+    }
+
+    /** {@link #close(Entry)} di luar EDT: menunggu upload yang berjalan dan membaca ulang file bisa lama. */
+    public void closeAsync(Entry entry) {
+        sshOps.execute(() -> close(entry));
     }
 
     /** Tutup sesi edit (cache dihapus kalau tersinkron). Aman dipanggil lebih dari sekali. */
@@ -620,9 +705,44 @@ public final class EditManager implements AutoCloseable {
 
     private int showOptions(String title, String message, Object[] choices) {
         var result = new AtomicInteger(-1);
-        Edt.runAndWait(() -> result.set(JOptionPane.showOptionDialog(parent.get(), message, title,
-                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, choices, choices[choices.length - 1])));
+        Edt.runAndWait(() -> {
+            var pane = optionPane(message, choices);
+            var dialog = pane.createDialog(parent.get(), title);
+            dialog.setVisible(true);
+            dialog.dispose();
+            result.set(List.of(choices).indexOf(pane.getValue() == null ? "" : pane.getValue())); // null = ditutup
+        });
         return result.get();
+    }
+
+    /** Pilihan yang tombolnya merah. */
+    record DangerChoice(String text) {
+        @Override
+        public String toString() {
+            return text; // teks tombol JOptionPane
+        }
+    }
+
+    /** Tombol default = pilihan terakhir (batal). */
+    static JOptionPane optionPane(String message, Object[] choices) {
+        var pane = new JOptionPane(message, JOptionPane.WARNING_MESSAGE, JOptionPane.DEFAULT_OPTION, null, choices,
+                choices[choices.length - 1]);
+        for (Object choice : choices) {
+            if (choice instanceof DangerChoice(String text)) {
+                paintDanger(pane, text);
+            }
+        }
+        return pane;
+    }
+
+    private static void paintDanger(Container c, String text) {
+        for (Component child : c.getComponents()) {
+            if (child instanceof JButton b && text.equals(b.getText())) {
+                SnippetUi.fillDanger(b);
+            } else if (child instanceof Container inner) {
+                paintDanger(inner, text);
+            }
+        }
     }
 
     private void showError(String title, Exception e) {
@@ -640,6 +760,7 @@ public final class EditManager implements AutoCloseable {
     @Override
     public void close() {
         watcher.close();
+        transfers.forEach(EditProgress::cancelIfLarge); // perubahan yang belum ter-upload tetap di cache (N4)
         List.copyOf(viewDirs.keySet()).forEach(EditManager::deleteViewCopy);
         for (var item : entries.entrySet()) {
             Entry e = item.getValue();

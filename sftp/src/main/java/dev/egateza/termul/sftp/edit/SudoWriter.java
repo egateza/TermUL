@@ -14,6 +14,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -50,6 +51,8 @@ public final class SudoWriter implements RemoteEditSession.Uploader {
     public static final String BACKUP_DIR = "/var/backups/termul";
     /** Jumlah backup yang disimpan per file. */
     static final int KEEP_BACKUPS = 10;
+    /** Jumlah backup untuk file besar, supaya {@value #BACKUP_DIR} tidak menghabiskan disk server. */
+    static final int KEEP_LARGE_BACKUPS = 3;
     static final String TMP_PARENT = "/tmp";
     private static final Duration TIMEOUT = Duration.ofSeconds(90);
 
@@ -119,7 +122,8 @@ public final class SudoWriter implements RemoteEditSession.Uploader {
     }
 
     @Override
-    public void upload(RemoteFileService any, Path local, String remotePath) throws RemoteFileException {
+    public void upload(RemoteFileService any, Path local, String remotePath, TransferListener listener)
+            throws RemoteFileException {
         if (!(any instanceof SftpFileService files)) {
             throw new RemoteFileException("Edit sebagai root (sudo) hanya tersedia untuk koneksi SSH, bukan FTP.");
         }
@@ -127,11 +131,17 @@ public final class SudoWriter implements RemoteEditSession.Uploader {
             throw new RemoteFileException("Path remote harus absolut: " + remotePath);
         }
         String hook = hooks.get().find(remotePath).map(ValidationHooks.Hook::command).orElse("");
+        long size;
+        try {
+            size = Files.size(local);
+        } catch (IOException e) {
+            throw new RemoteFileException("File lokal tidak bisa dibaca: " + local, e);
+        }
         String dir = files.createPrivateDir(TMP_PARENT);
         try {
             String staged = RemotePaths.join(dir, "content");
-            files.upload(local, staged, 0600, TransferListener.NONE);
-            var result = runSudo(files, command(remotePath, staged, hook));
+            files.upload(local, staged, 0600, listener);
+            var result = runSudo(files, command(remotePath, staged, hook, keepBackups(size)), timeout(size));
             last = interpret(result, remotePath, hook);
             log.info("File {} dipasang dengan sudo{}; backup {}", remotePath,
                     hook.isEmpty() ? "" : " (validasi '" + hook + "' lolos)", last.backupPath());
@@ -145,12 +155,13 @@ public final class SudoWriter implements RemoteEditSession.Uploader {
     }
 
     /** Menjalankan sudo dengan password tersimpan, atau {@code sudo -n} lalu prompt kalau server minta password. */
-    private RemoteExec.Result runSudo(SftpFileService files, List<String> script) throws RemoteFileException {
+    private RemoteExec.Result runSudo(SftpFileService files, List<String> script, Duration timeout)
+            throws RemoteFileException {
         char[] stored = password.stored();
         if (stored != null) {
-            return runWithPassword(files, script, stored, true);
+            return runWithPassword(files, script, stored, true, timeout);
         }
-        var result = exec(files, "sudo -n " + String.join(" ", script), null);
+        var result = exec(files, "sudo -n " + String.join(" ", script), null, timeout);
         if (!needsPassword(result)) {
             return result;
         }
@@ -158,15 +169,15 @@ public final class SudoWriter implements RemoteEditSession.Uploader {
         if (typed == null) {
             throw new RemoteFileException("Upload dengan sudo dibatalkan (password tidak diisi).");
         }
-        return runWithPassword(files, script, typed, false);
+        return runWithPassword(files, script, typed, false, timeout);
     }
 
     private RemoteExec.Result runWithPassword(SftpFileService files, List<String> script, char[] pw,
-                                              boolean fromVault) throws RemoteFileException {
+                                              boolean fromVault, Duration timeout) throws RemoteFileException {
         byte[] stdin = null;
         try {
             stdin = utf8Line(pw);
-            var result = exec(files, "sudo -S -k -p '' " + String.join(" ", script), stdin);
+            var result = exec(files, "sudo -S -k -p '' " + String.join(" ", script), stdin, timeout);
             if (wrongPassword(result)) {
                 throw new SudoAuthException(fromVault
                         ? "Password sudo di vault ditolak server. Perbarui password sudo di profil host."
@@ -181,21 +192,30 @@ public final class SudoWriter implements RemoteEditSession.Uploader {
         }
     }
 
-    private static RemoteExec.Result exec(SftpFileService files, String sudoCommand, byte[] stdin)
+    private static RemoteExec.Result exec(SftpFileService files, String sudoCommand, byte[] stdin, Duration timeout)
             throws RemoteFileException {
         try {
             // env: bekerja di shell login apa pun; LC_ALL=C supaya pesan sudo bisa dikenali
-            return RemoteExec.run(files.connection(), "env LC_ALL=C " + sudoCommand, stdin, TIMEOUT);
+            return RemoteExec.run(files.connection(), "env LC_ALL=C " + sudoCommand, stdin, timeout);
         } catch (IOException e) {
             throw new RemoteFileException("Gagal menjalankan sudo: " + e.getMessage(), e);
         }
     }
 
     /** {@code sh -c <script> termul <target> <staged> <hook> <bakdir> <keep>}, sudah di-quote. */
-    static List<String> command(String target, String staged, String hook) {
+    static List<String> command(String target, String staged, String hook, int keep) {
         return List.of("sh", "-c", ShellQuote.quote(SCRIPT), "termul", ShellQuote.quote(target),
                 ShellQuote.quote(staged), ShellQuote.quote(hook), ShellQuote.quote(BACKUP_DIR),
-                String.valueOf(KEEP_BACKUPS));
+                String.valueOf(keep));
+    }
+
+    /** Script menyalin file dua kali (backup + install): tambahan 1 detik per MB untuk disk server yang lambat. */
+    static Duration timeout(long size) {
+        return TIMEOUT.plusSeconds(size / (1024 * 1024));
+    }
+
+    static int keepBackups(long size) {
+        return size >= RemoteEditSession.LARGE_SIZE ? KEEP_LARGE_BACKUPS : KEEP_BACKUPS;
     }
 
     static Installed interpret(RemoteExec.Result result, String target, String hook) throws RemoteFileException {

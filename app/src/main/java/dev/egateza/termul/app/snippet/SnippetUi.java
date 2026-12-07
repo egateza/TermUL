@@ -878,6 +878,20 @@ public final class SnippetUi {
         return ui("TermUL.button.dangerText", danger());
     }
 
+    /**
+     * Tombol biasa (mis. di {@code JOptionPane}) menjadi merah berisi, warnanya sama dengan {@link Variant#DANGER_FILL}:
+     * Carbon {@code #da1e28} dengan teks putih, tema lain {@link #danger()}. Bentuk, ukuran, dan fokus mengikuti tema.
+     */
+    public static void fillDanger(JButton button) {
+        Color fill = carbonDanger();
+        String normal = hex(fill);
+        String hover = hex(ui("TermUL.button.dangerHoverBackground", mix(fill, Color.WHITE, 0.15f)));
+        button.putClientProperty("FlatLaf.style", "background: " + normal + "; focusedBackground: " + normal
+                + "; hoverBackground: " + hover + "; pressedBackground: " + hover
+                + "; foreground: " + hex(ui("TermUL.button.dangerForeground", onAccent(fill)))
+                + "; borderColor: " + normal + "; hoverBorderColor: " + hover);
+    }
+
     /** {@code text} yang dipotong dengan "…" supaya lebarnya paling banyak {@code width}. */
     public static String elide(String text, FontMetrics fm, int width) {
         if (fm.stringWidth(text) <= width) {

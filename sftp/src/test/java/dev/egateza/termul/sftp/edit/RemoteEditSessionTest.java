@@ -5,12 +5,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.egateza.termul.sftp.RemoteFileException;
 import dev.egateza.termul.sftp.SftpFixture;
+import dev.egateza.termul.sftp.TransferListener;
 import dev.egateza.termul.sftp.edit.RemoteEditSession.LineEndingPolicy;
 import dev.egateza.termul.sftp.edit.RemoteEditSession.State;
 import dev.egateza.termul.sftp.edit.RemoteEditSession.SyncOptions;
 import dev.egateza.termul.sftp.edit.RemoteEditSession.SyncResult;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -159,7 +165,8 @@ class RemoteEditSessionTest {
     void uploadGagalMenjadiNeedsAttention() throws Exception {
         var failing = new RemoteEditSession.Uploader() {
             @Override
-            public void upload(dev.egateza.termul.sftp.RemoteFileService files, Path local, String remotePath)
+            public void upload(dev.egateza.termul.sftp.RemoteFileService files, Path local, String remotePath,
+                               TransferListener listener)
                     throws RemoteFileException {
                 throw new RemoteFileException("akses ditolak");
             }
@@ -175,7 +182,7 @@ class RemoteEditSessionTest {
 
     @Test
     void perubahanYangDitolakTerpasangSetelahUploaderDiganti() throws Exception {
-        RemoteEditSession.Uploader denied = (files, local, remote) -> {
+        RemoteEditSession.Uploader denied = (files, local, remote, listener) -> {
             throw new RemoteFileException("akses ditolak");
         };
         var viaSudo = new java.util.concurrent.atomic.AtomicInteger();
@@ -184,9 +191,9 @@ class RemoteEditSessionTest {
         Files.writeString(session.localFile(), "b");
         assertThatThrownBy(() -> session.sync(SyncOptions.DEFAULT)).hasMessageContaining("akses ditolak");
 
-        session.switchUploader((files, local, remote) -> {
+        session.switchUploader((files, local, remote, listener) -> {
             viaSudo.incrementAndGet();
-            RemoteEditSession.SFTP_UPLOADER.upload(files, local, remote);
+            RemoteEditSession.SFTP_UPLOADER.upload(files, local, remote, listener);
         });
 
         assertThat(session.sync(SyncOptions.DEFAULT)).isInstanceOf(SyncResult.Uploaded.class);
@@ -213,13 +220,120 @@ class RemoteEditSessionTest {
     }
 
     @Test
-    void deteksiLineEnding() {
-        assertThat(LineEndings.detect("a\nb\n".getBytes())).isEqualTo(LineEndings.Style.LF);
-        assertThat(LineEndings.detect("a\r\nb\r\n".getBytes())).isEqualTo(LineEndings.Style.CRLF);
-        assertThat(LineEndings.detect("a\r\nb\n".getBytes())).isEqualTo(LineEndings.Style.MIXED);
-        assertThat(LineEndings.detect("ab".getBytes())).isEqualTo(LineEndings.Style.NONE);
-        assertThat(new String(LineEndings.toLf("a\r\nb\rc\n".getBytes()))).isEqualTo("a\nb\rc\n");
+    void deteksiLineEnding() throws Exception {
+        assertThat(detect("a\nb\n")).isEqualTo(LineEndings.Style.LF);
+        assertThat(detect("a\r\nb\r\n")).isEqualTo(LineEndings.Style.CRLF);
+        assertThat(detect("a\r\nb\n")).isEqualTo(LineEndings.Style.MIXED);
+        assertThat(detect("ab")).isEqualTo(LineEndings.Style.NONE);
+        assertThat(toLf("a\r\nb\rc\n\r\r\n\r")).isEqualTo("a\nb\rc\n\r\n\r");
         assertThat(LineEndings.crlfIntroduced(LineEndings.Style.CRLF, LineEndings.Style.CRLF)).isFalse();
         assertThat(List.of(LineEndings.Style.values())).hasSize(4);
+    }
+
+    /** Satu byte per potongan: CR dan LF selalu terpisah di batas buffer. */
+    private static LineEndings.Style detect(String text) {
+        var detector = new LineEndings.Detector();
+        for (byte b : text.getBytes()) {
+            detector.update(new byte[] {b}, 1);
+        }
+        return detector.style();
+    }
+
+    private static String toLf(String text) throws Exception {
+        var out = new ByteArrayOutputStream();
+        var oneByOne = new ByteArrayInputStream(text.getBytes()) {
+            @Override
+            public int read(byte[] buf) {
+                return read(buf, 0, 1);
+            }
+        };
+        LineEndings.toLf(oneByOne, out);
+        return out.toString();
+    }
+
+    @Test
+    void fileDiAtasDuaPuluhMbBisaDieditDanLewatBatasDitolak() throws Exception {
+        Path remote = fx.remoteRoot.resolve("besar.sql");
+        byte[] line = ("x".repeat(1023) + "\n").getBytes();
+        try (var out = new BufferedOutputStream(Files.newOutputStream(remote))) {
+            for (int i = 0; i < 21 * 1024; i++) {
+                out.write(line);
+            }
+        }
+        var session = RemoteEditSession.open(fx.files, cache, fx.profile.id(), "/besar.sql",
+                RemoteEditSession.SFTP_UPLOADER);
+        Files.writeString(session.localFile(), "akhir\r\n", StandardOpenOption.APPEND);
+
+        assertThat(session.sync(SyncOptions.DEFAULT)).isInstanceOf(SyncResult.LineEndingChanged.class);
+        assertThat(session.sync(new SyncOptions(false, LineEndingPolicy.CONVERT_TO_LF)))
+                .isInstanceOf(SyncResult.Uploaded.class);
+        assertThat(Files.size(remote)).isEqualTo(21L * 1024 * 1024 + 6);
+        assertThat(Files.mismatch(remote, session.localFile())).isEqualTo(-1);
+    }
+
+    @Test
+    void fileSangatBesarTidakDitolakDanPerubahannyaTetapTerdeteksi() throws Exception {
+        try (var f = new RandomAccessFile(fx.remoteRoot.resolve("raksasa.bin").toFile(), "rw")) {
+            f.setLength(RemoteEditSession.VERY_LARGE_SIZE + 1);
+        }
+        var session = RemoteEditSession.open(fx.files, cache, fx.profile.id(), "/raksasa.bin",
+                RemoteEditSession.SFTP_UPLOADER);
+        assertThat(session.hasPendingChanges()).isFalse();
+
+        try (var f = new RandomAccessFile(session.localFile().toFile(), "rw")) {
+            f.write('x'); // ukuran tetap sama
+        }
+        assertThat(session.hasPendingChanges()).isTrue();
+        assertThat(session.close()).isFalse(); // perubahan yang belum ter-upload dipertahankan
+        assertThat(session.localFile()).exists();
+    }
+
+    @Test
+    void uploadDibatalkanTidakMengubahFileServer() throws Exception {
+        var session = open("a.txt", "lama\n");
+        Files.writeString(session.localFile(), "baru\n");
+        var cancelled = new TransferListener() {
+            @Override
+            public void progress(long transferred, long total) {
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return true;
+            }
+        };
+
+        assertThatThrownBy(() -> session.sync(SyncOptions.DEFAULT, cancelled))
+                .isInstanceOf(RemoteFileException.Cancelled.class);
+
+        assertThat(fx.remoteRoot.resolve("a.txt")).hasContent("lama\n");
+        assertThat(session.state()).isEqualTo(State.NEEDS_ATTENTION);
+        assertThat(session.hasPendingChanges()).isTrue();
+        assertThat(session.sync(SyncOptions.DEFAULT)).isInstanceOf(SyncResult.Uploaded.class);
+    }
+
+    @Test
+    void disimpanLagiSaatUploadMengulangDenganIsiTerbaru() throws Exception {
+        var attempts = new ArrayList<String>();
+        Files.writeString(fx.remoteRoot.resolve("a.txt"), "v1\n");
+        var session = RemoteEditSession.open(fx.files, cache, fx.profile.id(), "/a.txt",
+                (files, local, remote, listener) -> {
+                    try {
+                        attempts.add(Files.readString(local));
+                        if (attempts.size() == 1) {
+                            Files.writeString(local, "v3 lebih panjang\n"); // editor menyimpan lagi
+                        }
+                    } catch (java.io.IOException e) {
+                        throw new RemoteFileException("tes", e);
+                    }
+                    RemoteEditSession.SFTP_UPLOADER.upload(files, local, remote, listener);
+                });
+        Files.writeString(session.localFile(), "v2\n");
+
+        assertThat(session.sync(SyncOptions.DEFAULT)).isInstanceOf(SyncResult.Uploaded.class);
+
+        assertThat(attempts).containsExactly("v2\n", "v3 lebih panjang\n");
+        assertThat(fx.remoteRoot.resolve("a.txt")).hasContent("v3 lebih panjang\n");
+        assertThat(session.hasPendingChanges()).isFalse();
     }
 }

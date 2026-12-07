@@ -9,6 +9,7 @@ import dev.egateza.termul.core.profile.AuthMethod;
 import dev.egateza.termul.core.profile.EnvironmentTag;
 import dev.egateza.termul.core.profile.HostProfile;
 import dev.egateza.termul.sftp.SftpFileService;
+import dev.egateza.termul.sftp.TransferListener;
 import dev.egateza.termul.ssh.SessionManager;
 import dev.egateza.termul.ssh.SshSettings;
 import dev.egateza.termul.ssh.auth.CredentialProvider;
@@ -18,6 +19,8 @@ import dev.egateza.termul.ssh.hostkey.KnownHostsStore;
 import dev.egateza.termul.ssh.testing.OpenSshContainer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -109,7 +112,7 @@ class SudoWriterIT {
         assertThat(files.canWrite(target)).isFalse();
         var writer = writer(OpenSshContainer.PASSWORD, null);
 
-        writer.upload(files, local("valid baru\n"), target);
+        writer.upload(files, local("valid baru\n"), target, TransferListener.NONE);
 
         assertThat(root("cat " + target)).isEqualTo("valid baru\n");
         assertThat(root("stat -c '%u:%g %a' " + target)).isEqualTo("0:1000 640\n");
@@ -125,7 +128,7 @@ class SudoWriterIT {
     void validasiGagalMengembalikanIsiLama() throws Exception {
         String before = root("stat -c '%s %Y' " + target);
 
-        assertThatThrownBy(() -> writer(OpenSshContainer.PASSWORD, null).upload(files, local("rusak\n"), target))
+        assertThatThrownBy(() -> writer(OpenSshContainer.PASSWORD, null).upload(files, local("rusak\n"), target, TransferListener.NONE))
                 .isInstanceOfSatisfying(RemoteValidationException.class, e -> assertThat(e.rolledBack()).isTrue());
 
         assertThat(root("cat " + target)).isEqualTo("valid lama\n");
@@ -135,7 +138,7 @@ class SudoWriterIT {
 
     @Test
     void passwordSalahTidakMengubahFileDanTidakDiulang() throws Exception {
-        assertThatThrownBy(() -> writer("salah", "juga-salah").upload(files, local("valid baru\n"), target))
+        assertThatThrownBy(() -> writer("salah", "juga-salah").upload(files, local("valid baru\n"), target, TransferListener.NONE))
                 .isInstanceOf(SudoAuthException.class)
                 .hasMessageContaining("vault");
 
@@ -145,7 +148,7 @@ class SudoWriterIT {
 
     @Test
     void tanpaPasswordTersimpanUserDimintaPassword() throws Exception {
-        writer(null, OpenSshContainer.PASSWORD).upload(files, local("valid dari prompt\n"), target);
+        writer(null, OpenSshContainer.PASSWORD).upload(files, local("valid dari prompt\n"), target, TransferListener.NONE);
 
         assertThat(prompts).hasValue(1);
         assertThat(root("cat " + target)).isEqualTo("valid dari prompt\n");
@@ -153,10 +156,34 @@ class SudoWriterIT {
 
     @Test
     void symlinkTetapSymlinkDanFileTujuannyaYangDiganti() throws Exception {
-        writer(OpenSshContainer.PASSWORD, null).upload(files, local("valid lewat link\n"), dir + "/link.conf");
+        writer(OpenSshContainer.PASSWORD, null).upload(files, local("valid lewat link\n"), dir + "/link.conf", TransferListener.NONE);
 
         assertThat(root("readlink " + dir + "/link.conf")).isEqualTo("app.conf\n");
         assertThat(root("cat " + target)).isEqualTo("valid lewat link\n");
+    }
+
+    @Test
+    void fileBesarTerpasangUtuhDanBackupDibatasiTiga() throws Exception {
+        int mb = 21;
+        byte[] block = ("valid" + "x".repeat(1018) + "\n").repeat(1024).getBytes();
+        Path local = Files.createTempFile(tmp, "besar", ".conf");
+        try (var out = Files.newOutputStream(local)) {
+            for (int i = 0; i < mb; i++) {
+                out.write(block);
+            }
+        }
+        var writer = writer(OpenSshContainer.PASSWORD, null);
+
+        for (int i = 0; i < 5; i++) {
+            writer.upload(files, local, target, TransferListener.NONE);
+        }
+
+        var sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(local)));
+        assertThat(root("sha256sum < " + target)).startsWith(sha);
+        assertThat(root("stat -c '%U %a' " + target)).isEqualTo("root 644\n");
+        String key = target.replace('/', '%');
+        assertThat(root("ls -1 " + SudoWriter.BACKUP_DIR + " | grep -cF '" + key + "'")).isEqualTo("3\n");
+        assertThat(root("ls -d /tmp/termul-* 2>/dev/null; true")).isEmpty();
     }
 
     private Path local(String content) throws Exception {
