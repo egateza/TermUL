@@ -5,10 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.egateza.termul.core.Os;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class LocalShellsTest {
@@ -16,8 +17,9 @@ class LocalShellsTest {
     private static final Path HOME = Path.of("/Users/me");
 
     private static Predicate<Path> existing(String... paths) {
-        var set = Set.of(paths);
-        return p -> set.contains(p.toString());
+        // dibandingkan sebagai Path: di Windows Path.of("/bin/zsh").toString() menjadi "\\bin\\zsh"
+        var set = Arrays.stream(paths).map(Path::of).collect(Collectors.toSet());
+        return set::contains;
     }
 
     @Test

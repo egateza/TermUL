@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.egateza.termul.app.i18n.I18n;
 import javax.swing.JTable;
 import javax.swing.RowFilter;
+import javax.swing.SwingUtilities;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,12 +54,14 @@ class SelectionStatusTest {
     }
 
     @Test
-    void filterMengikutiBarisYangTampil() {
+    void filterMengikutiBarisYangTampil() throws Exception {
         sorter.setRowFilter(RowFilter.regexFilter("txt", 0));
 
         assertThat(status.getText()).isEqualTo("2 dari 4 item  ·  1.0 MB");
 
-        model.removeRow(1); // isi folder berubah
+        // di EDT seperti di aplikasi: status dihitung ulang lewat invokeLater, jangan berebut dengan thread test
+        SwingUtilities.invokeAndWait(() -> model.removeRow(1)); // isi folder berubah
+        SwingUtilities.invokeAndWait(() -> { });
         assertThat(status.getText()).isEqualTo("1 dari 3 item  ·  512 B");
     }
 }
