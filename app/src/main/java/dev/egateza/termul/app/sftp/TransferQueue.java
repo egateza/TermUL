@@ -16,8 +16,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.SwingUtilities;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Antrean transfer berurutan (satu per satu) dengan progress bar dan tombol batal.
@@ -26,7 +24,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class TransferQueue extends JPanel {
 
-    private static final Logger log = LoggerFactory.getLogger(TransferQueue.class);
     private static final long UI_INTERVAL_NANOS = 100_000_000L;
 
     /** Pekerjaan transfer; memakai listener yang diberikan untuk progress + cek batal. */
@@ -123,7 +120,6 @@ public final class TransferQueue extends JPanel {
                 job.run(listener);
             } catch (RemoteFileException.Cancelled e) {
                 cancelled = true;
-                log.info("{} dibatalkan", title);
             } catch (Exception e) {
                 error = e;
             }

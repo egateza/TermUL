@@ -75,6 +75,7 @@ public class SftpPanel extends JPanel {
     private static final Logger log = LoggerFactory.getLogger(SftpPanel.class);
 
     protected final HostProfile profile;
+    private final FileOpLog opLog;
     /** Semua panel SFTP yang belum ditutup, untuk menu "Upload ke" dan drag & drop antar-panel. EDT. */
     private static final List<SftpPanel> OPEN_PANELS = new ArrayList<>();
     private final SftpLinks links;
@@ -166,6 +167,7 @@ public class SftpPanel extends JPanel {
         super(new BorderLayout());
         OPEN_PANELS.add(this);
         this.profile = profile;
+        this.opLog = new FileOpLog(profile.address());
         this.links = links;
         this.sshOps = sshOps;
         this.editActions = editActions;
@@ -604,14 +606,17 @@ public class SftpPanel extends JPanel {
             activity.report(Level.INFO, I18n.t("sftp.upload.queued", name, dir));
             transfers.submit(I18n.t("sftp.upload.title", name), listener -> {
                 activity.report(Level.INFO, I18n.t("sftp.upload.running", name, dir));
-                link.execute(() -> {
+                var op = opLog.transfer("Upload", path.toString(), target);
+                op.run(() -> link.execute(() -> {
                     if (svc().exists(target) && !confirmOverwrite(target)) {
                         existsSkipped.set(true);
                         return null;
                     }
-                    svc().upload(path, target, null, listener);
+                    op.begin();
+                    svc().upload(path, target, null, op.track(listener));
                     return null;
-                });
+                }));
+                op.finished(existsSkipped.get(), null);
             }, () -> {
                 if (existsSkipped.get()) {
                     activity.report(Level.WARN, I18n.t("sftp.upload.skipped", name));
@@ -632,7 +637,10 @@ public class SftpPanel extends JPanel {
         activity.report(Level.INFO, I18n.t("sftp.upload.queued", label, dir));
         transfers.submit(I18n.t("sftp.upload.title", label), listener -> {
             activity.report(Level.INFO, I18n.t("sftp.upload.running", label, dir));
-            result.set(link.execute(() -> TreeTransfer.upload(svc(), folder, dir, this::confirmMerge, listener)));
+            var op = opLog.transfer("Upload", folder.toString(), RemotePaths.join(dir, name));
+            op.run(() -> result.set(link.execute(() ->
+                    TreeTransfer.upload(svc(), folder, dir, mergeThenBegin(op), op.track(listener)))));
+            op.finished(result.get() == null, result.get());
         }, () -> {
             var r = result.get();
             if (r == null) {
@@ -761,7 +769,9 @@ public class SftpPanel extends JPanel {
             activity.report(Level.INFO, I18n.t("sftp.copy.queued", label, from, dir));
             transfers.submit(I18n.t("sftp.copy.title", label, from), listener -> {
                 activity.report(Level.INFO, I18n.t("sftp.copy.running", label, from, dir));
-                link.execute(() -> {
+                var op = opLog.transfer("Salin antar-server", source.profile.address() + " " + entry.path(),
+                        RemotePaths.join(dir, entry.name()));
+                op.run(() -> link.execute(() -> {
                     var sourceLink = source.link;
                     if (sourceLink == null) {
                         throw new dev.egateza.termul.sftp.RemoteFileException(I18n.t("sftp.copy.sourceClosed", from));
@@ -770,7 +780,8 @@ public class SftpPanel extends JPanel {
                     boolean isDir = entry.isDirectory() || (entry.type() == RemoteEntry.Type.SYMLINK
                             && in.stat(entry.path()).isDirectory());
                     if (isDir) {
-                        var r = TreeTransfer.copy(in, entry.path(), svc(), dir, this::confirmMerge, listener);
+                        var r = TreeTransfer.copy(in, entry.path(), svc(), dir, mergeThenBegin(op),
+                                op.track(listener));
                         skipped.set(r == null);
                         folder.set(r);
                         return null;
@@ -780,9 +791,11 @@ public class SftpPanel extends JPanel {
                         skipped.set(true);
                         return null;
                     }
-                    svc().copyFrom(in, entry.path(), target, listener);
+                    op.begin();
+                    svc().copyFrom(in, entry.path(), target, op.track(listener));
                     return null;
-                });
+                }));
+                op.finished(skipped.get(), folder.get());
             }, () -> {
                 var r = folder.get();
                 if (skipped.get()) {
@@ -856,6 +869,15 @@ public class SftpPanel extends JPanel {
         return ok.get();
     }
 
+    /** {@link #confirmMerge}, dengan waktu menunggu jawaban user tidak ikut dihitung sebagai durasi transfer. */
+    private TreeTransfer.Conflict mergeThenBegin(FileOpLog.Transfer op) {
+        return target -> {
+            boolean merge = confirmMerge(target);
+            op.begin();
+            return merge;
+        };
+    }
+
     /** Folder tujuan sudah ada: gabungkan (file bernama sama ditimpa)? Dipanggil dari thread transfer. */
     private boolean confirmMerge(String target) {
         var ok = new AtomicBoolean();
@@ -908,20 +930,24 @@ public class SftpPanel extends JPanel {
             activity.report(Level.INFO, I18n.t("sftp.download.queued", label));
             transfers.submit(I18n.t("sftp.download.title", label), listener -> {
                 activity.report(Level.INFO, I18n.t("sftp.download.running", entry.path()));
-                link.execute(() -> {
+                var op = opLog.transfer("Download", entry.path(), target.toString());
+                op.run(() -> link.execute(() -> {
                     boolean dir = entry.isDirectory() || (entry.type() == RemoteEntry.Type.SYMLINK
                             && svc().stat(entry.path()).isDirectory());
                     if (dir) {
-                        var r = TreeTransfer.download(svc(), entry.path(), targetDir, this::confirmMerge, listener);
+                        var r = TreeTransfer.download(svc(), entry.path(), targetDir, mergeThenBegin(op),
+                                op.track(listener));
                         skipped.set(r == null);
                         folder.set(r);
                     } else if (Files.exists(target) && !confirmOverwrite(target.toString())) {
                         skipped.set(true);
                     } else {
-                        svc().download(entry.path(), target, listener);
+                        op.begin();
+                        svc().download(entry.path(), target, op.track(listener));
                     }
                     return null;
-                });
+                }));
+                op.finished(skipped.get(), folder.get());
             }, () -> {
                 var r = folder.get();
                 if (skipped.get()) {
@@ -962,6 +988,7 @@ public class SftpPanel extends JPanel {
             String path = RemotePaths.join(currentDir, name);
             call(I18n.t("sftp.mkdir.doing", path), I18n.t("sftp.mkdir.done", path), () -> {
                 svc().mkdir(path);
+                opLog.createdDirectory(path);
                 return path;
             }, p -> refresh());
         }
@@ -979,6 +1006,7 @@ public class SftpPanel extends JPanel {
             call(I18n.t("sftp.rename.doing", entry.name(), name),
                     I18n.t("sftp.rename.done", entry.name(), name), () -> {
                         svc().rename(entry.path(), target);
+                        opLog.renamed(entry.path(), target);
                         return target;
                     }, t -> refresh());
         }
@@ -1006,6 +1034,7 @@ public class SftpPanel extends JPanel {
                 I18n.t("sftp.chmod.done", String.valueOf(selected.size()), modeText), () -> {
                     for (RemoteEntry e : selected) {
                         svc().chmod(e.path(), mode);
+                        opLog.changedMode(e.path(), e.mode(), mode);
                     }
                     return selected.size();
                 }, n -> refresh());
@@ -1025,6 +1054,7 @@ public class SftpPanel extends JPanel {
         call(I18n.t("sftp.delete.doing", what), I18n.t("sftp.delete.done", what), () -> {
             for (RemoteEntry e : selected) {
                 svc().delete(e.path(), e.isDirectory());
+                opLog.deleted(e.path(), e.isDirectory()); // per item: tetap tercatat kalau item berikutnya gagal
             }
             return selected.size();
         }, n -> refresh());
@@ -1498,7 +1528,7 @@ public class SftpPanel extends JPanel {
             onSuccess.accept(result);
         }, err -> {
             activity.report(Level.ERROR, (doing != null ? I18n.t("sftp.call.failedDoing", doing, err.getMessage()) : I18n.t("sftp.call.failed", err.getMessage())));
-            log.info("Operasi SFTP gagal: {}", err.getMessage());
+            opLog.failed(err.getMessage());
             Dialogs.error(this, "SFTP", err);
         });
     }

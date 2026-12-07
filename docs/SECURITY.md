@@ -227,5 +227,8 @@ Detail di `docs/adr/0003-self-update.md`.
 ## Logging
 
 - Level default INFO. Konten terminal tidak di-log.
+- Operasi file remote dari panel SFTP/FTP (upload, download, salin antar-server, buat folder, rename, chmod, hapus)
+  dicatat oleh `FileOpLog`: host, path, ukuran, durasi. Isi file tidak dicatat, dan karakter kontrol di nama file
+  diganti `?` supaya nama file tidak bisa memalsukan baris log.
 - Session log (fitur opsional) harus melakukan masking pada baris setelah prompt password.
 - Checklist review: grep `password`, `secret`, `toString()` pada class yang memegang secret.
